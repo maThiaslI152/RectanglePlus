@@ -197,13 +197,34 @@ class AccessibilityElement {
         wrappedElement.getWindowId()
     }
 
+    /// AX-reported frames and `CGWindowListCopyWindowInfo` bounds can differ slightly (e.g. Chromium); exact `==` then misses the window id.
+    private static func rectsNearlyEqual(_ a: CGRect, _ b: CGRect, tolerance: CGFloat) -> Bool {
+        guard !a.isNull, !b.isNull else { return false }
+        return abs(a.minX - b.minX) <= tolerance &&
+            abs(a.minY - b.minY) <= tolerance &&
+            abs(a.width - b.width) <= tolerance &&
+            abs(a.height - b.height) <= tolerance
+    }
+
     func getWindowId() -> CGWindowID? {
         if let windowId = windowId {
             return windowId
         }
-        let frame = frame
-        // Take the first match because there's no real way to guarantee which window we're actually getting
-        if let pid = pid, let info = (WindowUtil.getWindowList().first { $0.pid == pid && $0.frame == frame }) {
+        let axFrame = frame
+        guard !axFrame.isNull, let pid = pid else {
+            Logger.log("Unable to obtain window id")
+            return nil
+        }
+        let windows = WindowUtil.getWindowList().filter { $0.pid == pid && $0.level < 21 }
+        if let info = windows.first(where: { $0.frame == axFrame }) {
+            return info.id
+        }
+        let tolerance: CGFloat = 2
+        if let info = windows.first(where: { Self.rectsNearlyEqual($0.frame, axFrame, tolerance: tolerance) }) {
+            return info.id
+        }
+        let anchor = CGPoint(x: axFrame.midX, y: axFrame.midY)
+        if let info = windows.first(where: { $0.frame.contains(anchor) }) {
             return info.id
         }
         Logger.log("Unable to obtain window id")
